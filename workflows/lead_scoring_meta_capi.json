@@ -1,0 +1,108 @@
+{
+  "name": "AI Lead Scoring + Meta CAPI Attribution",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "crm-lead-intake",
+        "responseMode": "onReceived",
+        "options": {}
+      },
+      "id": "node-webhook-trigger",
+      "name": "CRM Lead Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [220, 300]
+    },
+    {
+      "parameters": {
+        "jsCode": "const body = $input.first().json.body || $input.first().json;\nif (!body.lead_id || (!body.email && !body.phone)) {\n  throw new Error('Missing required lead_id or contact identifier (email/phone)');\n}\nreturn [{ json: body }];"
+      },
+      "id": "node-validate-input",
+      "name": "Validate Lead Payload",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [460, 300]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.openai.com/v1/chat/completions",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "openAiApi",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ model: 'gpt-4o-mini', temperature: 0.1, response_format: { type: 'json_object' }, messages: [{ role: 'system', content: 'Score B2B lead quality from 0 to 100 and return JSON: {score:int, tier:hot|warm|cold, reasons:string[]}.' }, { role: 'user', content: JSON.stringify($json) }] }) }}"
+      },
+      "id": "node-llm-score",
+      "name": "LLM Lead Qualification",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [700, 300]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "number": [
+            {
+              "value1": "={{ JSON.parse($json.choices[0].message.content).score }}",
+              "operation": "largerEqual",
+              "value2": 70
+            }
+          ]
+        }
+      },
+      "id": "node-score-router",
+      "name": "Qualified Lead (Score >= 70)?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [940, 300]
+    },
+    {
+      "parameters": {
+        "jsCode": "const crypto = require('crypto');\nconst lead = $('Validate Lead Payload').first().json;\nconst evalResult = JSON.parse($input.first().json.choices[0].message.content);\nconst hash = (v) => v ? crypto.createHash('sha256').update(String(v).trim().toLowerCase()).digest('hex') : undefined;\nconst cleanPhone = (lead.phone || '').replace(/[^0-9]/g, '');\nconst eventTime = Number(lead.event_time || Math.floor(Date.now() / 1000));\nconst eventId = crypto.createHash('sha256').update(`${lead.lead_id}:QualifiedLead:${eventTime}`).digest('hex').slice(0, 32);\nreturn [{\n  json: {\n    data: [{\n      event_name: 'QualifiedLead',\n      event_time: eventTime,\n      event_id: eventId,\n      action_source: 'system_generated',\n      user_data: {\n        em: lead.email ? [hash(lead.email)] : [],\n        ph: cleanPhone ? [hash(cleanPhone)] : [],\n        fn: lead.first_name ? [hash(lead.first_name)] : [],\n        ln: lead.last_name ? [hash(lead.last_name)] : []\n      },\n      custom_data: { lead_score: evalResult.score, tier: evalResult.tier }\n    }]\n  }\n}];"
+      },
+      "id": "node-hash-capi",
+      "name": "Normalize & SHA-256 Hash PII",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [1180, 220]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ `https://graph.facebook.com/v21.0/${$env.META_PIXEL_ID}/events?access_token=${$env.META_CAPI_ACCESS_TOKEN}` }}",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json) }}"
+      },
+      "id": "node-post-meta-capi",
+      "name": "Send Event to Meta CAPI",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [1420, 220]
+    }
+  ],
+  "connections": {
+    "CRM Lead Webhook": {
+      "main": [[{ "node": "Validate Lead Payload", "type": "main", "index": 0 }]]
+    },
+    "Validate Lead Payload": {
+      "main": [[{ "node": "LLM Lead Qualification", "type": "main", "index": 0 }]]
+    },
+    "LLM Lead Qualification": {
+      "main": [[{ "node": "Qualified Lead (Score >= 70)?", "type": "main", "index": 0 }]]
+    },
+    "Qualified Lead (Score >= 70)?": {
+      "main": [
+        [{ "node": "Normalize & SHA-256 Hash PII", "type": "main", "index": 0 }],
+        []
+      ]
+    },
+    "Normalize & SHA-256 Hash PII": {
+      "main": [[{ "node": "Send Event to Meta CAPI", "type": "main", "index": 0 }]]
+    }
+  },
+  "active": false,
+  "settings": { "executionOrder": "v1" }
+}

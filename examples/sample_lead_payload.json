@@ -1,0 +1,21 @@
+{
+  "lead_id": "lead_crm_90421",
+  "email": "  Alex.Rivera@Example.COM ",
+  "phone": "+1 (415) 555-0192",
+  "first_name": "Alex",
+  "last_name": "Rivera",
+  "country": "US",
+  "source": "meta_lead_ad",
+  "company_size": 35,
+  "monthly_budget_usd": 4500,
+  "notes": "Looking to automate CRM intake and attribution reporting within 2 weeks.",
+  "event_time": 1797000000,
+  "llm_evaluation": {
+    "score": 88,
+    "tier": "hot",
+    "reasons": [
+      "Explicit 2-week implementation timeline",
+      "Confirmed monthly automation budget ($4,500)"
+    ]
+  }
+}
